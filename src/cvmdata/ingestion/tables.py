@@ -26,6 +26,14 @@ TB_INDICATORS = "indicators"
 TB_B3_TICKERS = "b3_tickers"
 TB_COMPOSICAO_CAPITAL = "composicao_capital"
 
+# ── PostgreSQL (destino da exportação; DDL pertence ao backend) ───────────────
+
+PG_SCHEMA_PUBLIC = "public"
+PG_SCHEMA_STAGING = "staging"
+PG_TB_COMPANY = "company"
+PG_TB_INDICATORS = "indicators"
+PG_TB_PIPELINE_RUN = "pipeline_run"
+
 
 def clean_table_name(raw_table: str) -> str:
     """Deriva o nome da tabela normalizada a partir do nome da tabela bruta.

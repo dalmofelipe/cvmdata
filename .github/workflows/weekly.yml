@@ -1,0 +1,53 @@
+name: cvmdata semanal
+
+# O agendador do GitHub Actions usa UTC. 14:00 UTC = 11:00 BRT (segunda-feira).
+'on':
+  schedule:
+    - cron: '0 14 * * 1'
+  workflow_dispatch:
+
+# Uma execução manual não entra em paralelo com a agendada nem com um retry.
+concurrency:
+  group: cvmdata-semanal
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline-e-export:
+    name: Pipeline CVM + export Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v10   # v10.4.0 em 2026-11
+        with:
+          enable-cache: true
+
+      - name: Instalar dependências
+        run: uv sync --all-extras
+
+      - name: 1) Pipeline CVM (ELT + indicadores → DuckDB)
+        run: uv run cvmdata
+
+      - name: 2) Exportar DuckDB → Postgres
+        env:
+          PGHOST: ${{ secrets.PGHOST }}
+          PGPORT: ${{ secrets.PGPORT || '5432' }}
+          PGDATABASE: ${{ secrets.PGDATABASE }}
+          PGUSER: ${{ secrets.PGUSER }}
+          PGPASSWORD: ${{ secrets.PGPASSWORD }}
+        run: uv run cvmdata-export
+
+      - name: Guardar DuckDB para retry manual
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cvmdata-duckdb
+          path: data/db/cvmdata.duckdb
+          if-no-files-found: warn

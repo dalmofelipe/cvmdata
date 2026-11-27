@@ -1,0 +1,31 @@
+# PoC de exportação DuckDB -> PostgreSQL.
+#
+# Postgres descartável: sem volume de dados, então `docker compose down`
+# apaga tudo e o próximo `up` reaplica o DDL de ./init do zero.
+#
+#   docker compose up -d --wait      # sobe e espera o healthcheck
+#   docker compose down              # destrói (reset total)
+#
+# Papéis:
+#   cvm_owner  dono do schema (faz o papel do Flyway/Liquibase do backend)
+#   loader     usado pelo cvmdata, com permissão mínima (ver init/01_schema.sql)
+
+name: cvmdata-poc
+
+services:
+  postgres:
+    image: postgres:16        # fixe na mesma major de produção
+    container_name: cvmdata-postgres-poc
+    environment:
+      POSTGRES_DB: cvm
+      POSTGRES_USER: cvm_owner
+      POSTGRES_PASSWORD: owner_poc
+    ports:
+      - "127.0.0.1:5432:5432"   # só loopback: não expõe na rede
+    volumes:
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cvm_owner -d cvm"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
