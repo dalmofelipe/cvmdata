@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from cvmdata.ingestion.downloader import (
     _should_extract,
+    _stream_get,
     download_info_cad,
     download_zip,
 )
@@ -64,10 +66,49 @@ def test_download_zip_skips_existing_file_without_force(tmp_path, monkeypatch):
     assert dest.read_bytes() == b"old"
 
 
+def test_stream_get_retries_with_default_transport_after_ipv4_connect_error(monkeypatch):
+    transports = []
+    response = _FakeResponse([])
+    response.closed = False
+
+    class _FakeTransport:
+        def __init__(self, local_address=None):
+            self.local_address = local_address
+            transports.append(local_address)
+
+    class _FakeClient:
+        def __init__(self, transport, **kwargs):
+            self.transport = transport
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def build_request(self, method, url):
+            return httpx.Request(method, url)
+
+        def send(self, request, *, stream):
+            if self.transport.local_address == "0.0.0.0":
+                raise httpx.ConnectError("IPv4 unavailable", request=request)
+            return response
+
+    monkeypatch.setattr("cvmdata.ingestion.downloader.httpx.HTTPTransport", _FakeTransport)
+    monkeypatch.setattr("cvmdata.ingestion.downloader.httpx.Client", _FakeClient)
+
+    with _stream_get("https://example.test/archive.zip") as streamed:
+        assert streamed is response
+
+    assert transports == ["0.0.0.0", None]
+    assert response.closed
+
+
 class _FakeResponse:
     def __init__(self, chunks: list[bytes], error: Exception | None = None):
         self.chunks = chunks
         self.error = error
+        self.closed = False
 
     def __enter__(self):
         return self
@@ -82,6 +123,9 @@ class _FakeResponse:
     def iter_bytes(self, chunk_size: int):
         yield from self.chunks
 
+    def close(self):
+        self.closed = True
+
 
 def test_download_info_cad_removes_tmp_after_failure(tmp_path, monkeypatch):
     meta = tmp_path / "meta_cad_cia_aberta.txt"
@@ -95,7 +139,7 @@ def test_download_info_cad_removes_tmp_after_failure(tmp_path, monkeypatch):
             return _FakeResponse([b"new"])
         return _FakeResponse([b"partial"], RuntimeError("network failure"))
 
-    monkeypatch.setattr("cvmdata.ingestion.downloader.httpx.stream", stream)
+    monkeypatch.setattr("cvmdata.ingestion.downloader._stream_get", stream)
 
     with pytest.raises(RuntimeError, match="network failure"):
         download_info_cad("meta-url", "csv-url", tmp_path, force=True)

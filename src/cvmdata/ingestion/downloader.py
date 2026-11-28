@@ -13,13 +13,45 @@ from __future__ import annotations
 
 import logging
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 import httpx
 
 from cvmdata.ingestion.catalog import CATALOG
 
 logger = logging.getLogger(__name__)
+
+_DOWNLOAD_TIMEOUT = httpx.Timeout(300, connect=5)
+
+
+@contextmanager
+def _stream_get(url: str) -> Iterator[httpx.Response]:
+    """Abre conexão IPv4 primeiro e usa o transporte padrão se IPv4 falhar."""
+    transports = (
+        httpx.HTTPTransport(local_address="0.0.0.0"),
+        httpx.HTTPTransport(),
+    )
+    for index, transport in enumerate(transports):
+        with httpx.Client(
+            transport=transport,
+            follow_redirects=True,
+            timeout=_DOWNLOAD_TIMEOUT,
+        ) as client:
+            try:
+                response = client.send(client.build_request("GET", url), stream=True)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if index == len(transports) - 1:
+                    raise
+                logger.debug("Conexão IPv4 falhou para %s; tentando transporte padrão", url)
+                continue
+
+            try:
+                yield response
+            finally:
+                response.close()
+            return
 
 
 def _should_extract(filename: str) -> bool:
@@ -43,7 +75,7 @@ def download_zip(url: str, dest: Path, *, force: bool = False) -> Path:
     logger.info("Baixando %s …", url)
 
     try:
-        with httpx.stream("GET", url, follow_redirects=True, timeout=300) as r:
+        with _stream_get(url) as r:
             r.raise_for_status()
             downloaded = 0
             with dest.open("wb") as fh:
@@ -138,7 +170,7 @@ def download_info_cad(
         tmp = dest.with_suffix(dest.suffix + ".tmp")
         try:
             logger.info("Baixando %s …", url)
-            with httpx.stream("GET", url, follow_redirects=True, timeout=300) as r:
+            with _stream_get(url) as r:
                 r.raise_for_status()
                 downloaded = 0
                 with tmp.open("wb") as fh:
